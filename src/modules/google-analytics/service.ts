@@ -1,5 +1,6 @@
 import type { Logger } from "@medusajs/framework/types";
 import { MedusaError } from "@medusajs/framework/utils";
+import { FALLBACK_CLIENT_ID_PREFIX } from "../../utils/google-analytics-items";
 import type {
   GoogleAnalyticsModuleOptions,
   MeasurementProtocolPayload,
@@ -10,6 +11,7 @@ type InjectedDependencies = {
 };
 
 const DEFAULT_ENDPOINT = "https://www.google-analytics.com";
+const DEFAULT_TIMEOUT_MS = 10_000;
 
 // Sends events to GA4 through the Measurement Protocol. The plugin's options
 // (medusa-config.ts) arrive here as the module's options.
@@ -40,6 +42,13 @@ export default class GoogleAnalyticsModuleService {
       return;
     }
 
+    if (
+      this.options_.requireClientId &&
+      payload.client_id.startsWith(FALLBACK_CLIENT_ID_PREFIX)
+    ) {
+      return;
+    }
+
     const { user_id, ...rest } = payload;
     const body = {
       ...rest,
@@ -58,6 +67,10 @@ export default class GoogleAnalyticsModuleService {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
+      // A hung request would otherwise hold the subscriber indefinitely.
+      signal: AbortSignal.timeout(
+        this.options_.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+      ),
     });
 
     if (!response.ok) {

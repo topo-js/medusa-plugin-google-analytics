@@ -6,6 +6,7 @@ import type {
 import {
   type Amount,
   GA_CLIENT_ID_METADATA_KEY,
+  FALLBACK_CLIENT_ID_PREFIX,
   GA_SESSION_ID_METADATA_KEY,
   type GoogleAnalyticsLineItem,
   lineItemToGoogleAnalyticsItem,
@@ -117,7 +118,7 @@ export const buildMeasurementPayload = (
   const sessionId = metadataString(order, GA_SESSION_ID_METADATA_KEY);
 
   return {
-    client_id: clientId || `medusa.${order.id}`,
+    client_id: clientId || `${FALLBACK_CLIENT_ID_PREFIX}${order.id}`,
     ...(order.customer_id ? { user_id: order.customer_id } : {}),
     events: events.map((event) => ({
       ...event,

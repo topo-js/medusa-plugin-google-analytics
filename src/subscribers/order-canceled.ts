@@ -12,4 +12,7 @@ export default async function orderCanceledHandler({
 
 export const config: SubscriberConfig = {
   event: "order.canceled",
+  // Explicit id: Medusa otherwise infers it from the function name, which
+  // collides with any project subscriber also named orderCanceledHandler.
+  context: { subscriberId: "google-analytics-order-canceled" },
 };

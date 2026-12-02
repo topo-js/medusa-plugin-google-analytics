@@ -9,6 +9,9 @@ import type { GoogleAnalyticsItem } from "../modules/google-analytics/types";
 export const GA_CLIENT_ID_METADATA_KEY = "ga_client_id";
 export const GA_SESSION_ID_METADATA_KEY = "ga_session_id";
 
+// client_id prefix when the order has no GA cookie id (see buildMeasurementPayload).
+export const FALLBACK_CLIENT_ID_PREFIX = "medusa.";
+
 // Amounts arrive as numbers, numeric strings or BigNumber.
 export type Amount = unknown;
 

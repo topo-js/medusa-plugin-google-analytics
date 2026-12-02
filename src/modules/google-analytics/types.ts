@@ -10,6 +10,11 @@ export type GoogleAnalyticsModuleOptions = {
   sendUserId?: boolean;
   // https://region1.google-analytics.com collects in the EU. Default: https://www.google-analytics.com
   endpoint?: string;
+  // Drops events whose client_id is not the shopper's GA cookie (the order-based
+  // medusa.* fallback): orders of shoppers who rejected analytics cookies are not sent.
+  requireClientId?: boolean;
+  // Milliseconds before a Measurement Protocol request is aborted. Default: 10000.
+  timeoutMs?: number;
 };
 
 export type GoogleAnalyticsItem = {
