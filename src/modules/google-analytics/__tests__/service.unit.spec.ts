@@ -35,11 +35,29 @@ describe("GoogleAnalyticsModuleService.sendEvents", () => {
   it("drops fallback client ids with requireClientId", async () => {
     const service = serviceWith({ requireClientId: true });
 
-    await service.sendEvents(payload("medusa.order_1"));
+    expect(await service.sendEvents(payload("medusa.order_1"))).toBe(false);
     expect(fetchMock).not.toHaveBeenCalled();
 
-    await service.sendEvents(payload("123.456"));
+    expect(await service.sendEvents(payload("123.456"))).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports nothing sent without keys or events", async () => {
+    expect(
+      await serviceWith({ apiSecret: "" }).sendEvents(payload("123.456")),
+    ).toBe(false);
+    expect(
+      await serviceWith({}).sendEvents({ client_id: "123.456", events: [] }),
+    ).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("throws when GA4 answers with an error, so the step retries", async () => {
+    fetchMock.mockResolvedValue({ ok: false, status: 500, statusText: "Error" });
+
+    await expect(
+      serviceWith({}).sendEvents(payload("123.456")),
+    ).rejects.toThrow("500");
   });
 
   it("sends fallback client ids by default", async () => {

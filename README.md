@@ -2,12 +2,17 @@
 
 Google Analytics 4 for [Medusa](https://medusajs.com) 2.23+, server-side. Orders reach GA4 through the [Measurement Protocol](https://developers.google.com/analytics/devguides/collection/protocol/ga4) from the backend, so ad blockers and closed tabs on the thank-you page never lose a sale.
 
-| Medusa event     | GA4 event                                  |
-| ---------------- | ------------------------------------------ |
-| `order.placed`   | `purchase` (items, tax, shipping, coupons) |
-| `order.canceled` | `refund` of the whole transaction          |
+| Medusa event       | GA4 event                                                        |
+| ------------------ | ---------------------------------------------------------------- |
+| `order.placed`     | `purchase` (items, tax, shipping, coupons)                       |
+| `payment.refunded` | `refund` of the amount refunded (admin refunds, returns)         |
+| `order.canceled`   | `refund` of what is left: the total minus the refunds already sent |
 
-`transaction_id` is the Medusa order id, so GA4 drops duplicates if a storefront tag sends the same purchase.
+`transaction_id` is the Medusa order id, so GA4 drops duplicates if a storefront tag sends the same purchase. Events carry the time of the order or the refund (`timestamp_micros`, when under GA4's 72-hour limit), so a delayed send still lands in the right session and day.
+
+A failed request to GA4 is retried 5 times, a minute apart, by Medusa's workflow engine (use the Redis engine in production so retries survive restarts).
+
+The plugin records what it sent in the order's `metadata.google_analytics` (`purchase`, `refund_ids`, `canceled`), so a refund is sent once, and refunds of orders whose purchase GA4 never received (placed before installing the plugin, or not sent) are skipped.
 
 For the browsing events (`view_item`, `add_to_cart`, `begin_checkout`...) the plugin ships a [storefront helper](#storefront-helper) that maps Medusa products and carts to the same GA4 items.
 
@@ -160,11 +165,12 @@ Import from `@topo-js/medusa-plugin-google-analytics/workflows`:
 
 | Workflow                     | Input    | Sends                       |
 | ---------------------------- | -------- | --------------------------- |
-| `trackOrderPlacedWorkflow`   | `{ id }` | `purchase`                  |
-| `trackOrderCanceledWorkflow` | `{ id }` | `refund`                    |
+| `trackOrderPlacedWorkflow`   | `{ id }` (order) | `purchase`                  |
+| `trackOrderRefundedWorkflow` | `{ id }` (order) | `refund` of the order's refunds not sent yet |
+| `trackOrderCanceledWorkflow` | `{ id }` (order) | `refund` of what is left of the order |
 | `sendGoogleAnalyticsEventsStep` | a Measurement Protocol payload | any events, for your own workflows |
 
-The builders (`buildPurchaseEvent`, `buildRefundEvent`, `buildMeasurementPayload`) are exported too.
+The builders (`buildPurchaseEvent`, `buildRefundEvent`, `buildPendingRefund`, `buildCancelRefund`, `buildMeasurementPayload`) are exported too.
 
 ### Send your own events
 

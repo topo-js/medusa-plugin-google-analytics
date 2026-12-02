@@ -37,16 +37,18 @@ export default class GoogleAnalyticsModuleService {
     return !!(this.options_.measurementId && this.options_.apiSecret);
   }
 
-  async sendEvents(payload: MeasurementProtocolPayload): Promise<void> {
+  // Resolves true when the events were sent, false when skipped (disabled, no
+  // events, or no client id with requireClientId). Throws when GA4 fails.
+  async sendEvents(payload: MeasurementProtocolPayload): Promise<boolean> {
     if (!this.isEnabled() || !payload.events.length) {
-      return;
+      return false;
     }
 
     if (
       this.options_.requireClientId &&
       payload.client_id.startsWith(FALLBACK_CLIENT_ID_PREFIX)
     ) {
-      return;
+      return false;
     }
 
     const { user_id, ...rest } = payload;
@@ -91,5 +93,7 @@ export default class GoogleAnalyticsModuleService {
           .join(", ")}: ${JSON.stringify(result.validationMessages ?? [])}`,
       );
     }
+
+    return true;
   }
 }
