@@ -2,12 +2,17 @@
 
 Google Analytics 4 for [Medusa](https://medusajs.com) 2.23+, server-side. Orders reach GA4 through the [Measurement Protocol](https://developers.google.com/analytics/devguides/collection/protocol/ga4) from the backend, so ad blockers and closed tabs on the thank-you page never lose a sale.
 
-| Medusa event     | GA4 event                                  |
-| ---------------- | ------------------------------------------ |
-| `order.placed`   | `purchase` (items, tax, shipping, coupons) |
-| `order.canceled` | `refund` of the whole transaction          |
+| Medusa event       | GA4 event                                                        |
+| ------------------ | ---------------------------------------------------------------- |
+| `order.placed`     | `purchase` (items, tax, shipping, coupons)                       |
+| `payment.refunded` | `refund` of the amount refunded (admin refunds, returns)         |
+| `order.canceled`   | `refund` of what is left: the total minus the refunds already sent |
 
-`transaction_id` is the Medusa order id, so GA4 drops duplicates if a storefront tag sends the same purchase.
+`transaction_id` is the Medusa order id, so GA4 drops duplicates if a storefront tag sends the same purchase. Events carry the time of the order or the refund (`timestamp_micros`, when under GA4's 72-hour limit), so a delayed send still lands in the right session and day.
+
+A failed request to GA4 is retried 5 times, a minute apart, by Medusa's workflow engine (use the Redis engine in production so retries survive restarts).
+
+The plugin records what it sent in the order's `metadata.google_analytics` (`purchase`, `refund_ids`, `canceled`), so a refund is sent once, and refunds of orders whose purchase GA4 never received (placed before installing the plugin, or not sent) are skipped.
 
 For the browsing events (`view_item`, `add_to_cart`, `begin_checkout`...) the plugin ships a [storefront helper](#storefront-helper) that maps Medusa products and carts to the same GA4 items.
 
@@ -44,6 +49,8 @@ No migrations: the plugin has no tables.
 | `debug`         | `false`                            | Sends to the validation endpoint and logs Google's messages. Nothing is recorded in reports     |
 | `sendUserId`    | `false`                            | Sends the Medusa customer id as `user_id` (cross-device reporting; cover it in your privacy policy) |
 | `endpoint`      | `https://www.google-analytics.com` | `https://region1.google-analytics.com` collects in the EU                                       |
+| `requireClientId` | `false`                          | Sends only orders that carry the shopper's GA client id (see below). Orders of shoppers who rejected analytics cookies, or placed without a browser, are not sent |
+| `timeoutMs`     | `10000`                            | Aborts a Measurement Protocol request that takes longer                                         |
 
 Without `measurementId` or `apiSecret` the plugin logs a warning at startup and sends nothing, so development and test environments need no keys.
 
@@ -76,7 +83,7 @@ await sdk.store.cart.update(
 );
 ```
 
-Without these keys GA4 still records the revenue, under a client id built from the order id, but with no source or campaign.
+Without these keys GA4 still records the revenue, under a client id built from the order id, but with no source or campaign. With `requireClientId` those orders are not sent at all: when the storefront sets the GA cookies only after analytics consent, a missing client id means the shopper did not give it.
 
 ## Storefront helper
 
@@ -86,14 +93,16 @@ Without these keys GA4 still records the revenue, under a client id built from t
 | ------------------------------------------------------------ | ------------------ | ---------------------------------------- |
 | `buildViewItemEvent({ product, variant?, currencyCode })`    | `view_item`        | product page, and on variant change      |
 | `buildViewItemListEvent({ products, currencyCode, listId?, listName? })` | `view_item_list` | category, collection, search, related |
-| `buildAddToCartEvent({ product, variant, quantity?, currencyCode })` | `add_to_cart` | after the add succeeds                   |
+| `buildAddToCartEvent({ product, variant, quantity?, currencyCode })` or `({ lineItem, quantity?, currencyCode })` | `add_to_cart` | after the add succeeds; with `lineItem`, the cart line the add created or raised and the units added |
 | `buildRemoveFromCartEvent({ lineItem, quantity?, currencyCode })` | `remove_from_cart` | line deleted (whole quantity) or lowered (pass the difference) |
 | `buildViewCartEvent(cart)`                                   | `view_cart`        | cart page                                |
 | `buildBeginCheckoutEvent(cart)`                              | `begin_checkout`   | checkout opens                           |
 | `buildAddShippingInfoEvent(cart, shippingTier?)`             | `add_shipping_info`| shipping method saved (tier defaults to its name) |
 | `buildAddPaymentInfoEvent(cart, paymentType?)`               | `add_payment_info` | payment method chosen                    |
 
-`trackEvent(event)` sends with `gtag` when the page loads gtag.js, and otherwise pushes `{ event, ecommerce }` to the Google Tag Manager `dataLayer`. It does nothing on the server. Don't send `purchase` from the browser: the backend does.
+`trackEvent(event)` sends with `gtag` when the page defines it, and otherwise pushes `{ event, ecommerce }` to the Google Tag Manager `dataLayer`. It does nothing on the server. Don't send `purchase` from the browser: the backend does.
+
+With gtag.js, call `initGtag("G-XXXXXXX")` before the first `trackEvent` (and load `https://www.googletagmanager.com/gtag/js?id=G-XXXXXXX`). It is the standard gtag snippet: it defines `gtag` and queues the config, so events tracked before gtag.js has loaded wait for it. Without it, a tag loaded late (after cookie consent, `next/script`, `@next/third-parties`) leaves `gtag` undefined during hydration, and the events of that moment take the Tag Manager path, which gtag.js ignores.
 
 `variant.calculated_price` must be in the product query (the starter's `+variants.calculated_price` field) for prices; a product without a variant uses its first variant.
 
@@ -126,7 +135,29 @@ trackEvent(
 );
 ```
 
-Load the tag itself as usual, for example with `@next/third-parties/google` (`<GoogleAnalytics gaId="G-XXXXXXX" />`) or Google Tag Manager.
+Load the tag itself with Google Tag Manager, or with gtag.js after `initGtag`, for example:
+
+```tsx
+"use client";
+
+import Script from "next/script";
+import { initGtag } from "@topo-js/medusa-plugin-google-analytics/storefront";
+
+const GA_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID!;
+
+export function GoogleAnalytics() {
+  return (
+    <Script
+      src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
+      onReady={() => initGtag(GA_ID)}
+    />
+  );
+}
+
+// And before tracking: initGtag(GA_ID); trackEvent(event);
+```
+
+`@next/third-parties/google` runs its own `gtag("config")`, so don't combine it with `initGtag`.
 
 ## Workflows
 
@@ -134,11 +165,12 @@ Import from `@topo-js/medusa-plugin-google-analytics/workflows`:
 
 | Workflow                     | Input    | Sends                       |
 | ---------------------------- | -------- | --------------------------- |
-| `trackOrderPlacedWorkflow`   | `{ id }` | `purchase`                  |
-| `trackOrderCanceledWorkflow` | `{ id }` | `refund`                    |
+| `trackOrderPlacedWorkflow`   | `{ id }` (order) | `purchase`                  |
+| `trackOrderRefundedWorkflow` | `{ id }` (order) | `refund` of the order's refunds not sent yet |
+| `trackOrderCanceledWorkflow` | `{ id }` (order) | `refund` of what is left of the order |
 | `sendGoogleAnalyticsEventsStep` | a Measurement Protocol payload | any events, for your own workflows |
 
-The builders (`buildPurchaseEvent`, `buildRefundEvent`, `buildMeasurementPayload`) are exported too.
+The builders (`buildPurchaseEvent`, `buildRefundEvent`, `buildPendingRefund`, `buildCancelRefund`, `buildMeasurementPayload`) are exported too.
 
 ### Send your own events
 

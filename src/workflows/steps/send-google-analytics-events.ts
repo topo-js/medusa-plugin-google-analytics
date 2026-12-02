@@ -7,16 +7,21 @@ export type SendGoogleAnalyticsEventsStepInput = MeasurementProtocolPayload;
 
 export const sendGoogleAnalyticsEventsStepId = "send-google-analytics-events";
 
+// Returns whether the events were sent. A failed request is retried 5 times, a
+// minute apart (the workflow engine schedules it, Redis in production): a
+// repeated purchase is harmless, GA4 drops duplicate transaction_ids.
 // Sent events cannot be taken back, so there is no compensation.
 export const sendGoogleAnalyticsEventsStep = createStep(
-  sendGoogleAnalyticsEventsStepId,
+  {
+    name: sendGoogleAnalyticsEventsStepId,
+    maxRetries: 5,
+    retryInterval: 60,
+  },
   async (input: SendGoogleAnalyticsEventsStepInput, { container }) => {
     const service = container.resolve<GoogleAnalyticsModuleService>(
       GOOGLE_ANALYTICS_MODULE,
     );
 
-    await service.sendEvents(input);
-
-    return new StepResponse(undefined);
+    return new StepResponse(await service.sendEvents(input));
   },
 );

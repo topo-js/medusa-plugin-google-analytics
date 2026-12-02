@@ -1,13 +1,18 @@
 import {
   createWorkflow,
   transform,
+  when,
   WorkflowResponse,
 } from "@medusajs/framework/workflows-sdk";
-import { useQueryGraphStep } from "@medusajs/medusa/core-flows";
+import {
+  updateOrdersStep,
+  useQueryGraphStep,
+} from "@medusajs/medusa/core-flows";
 import { sendGoogleAnalyticsEventsStep } from "./steps/send-google-analytics-events";
 import {
   buildMeasurementPayload,
   buildPurchaseEvent,
+  metadataWithState,
   trackedOrderFields,
   type TrackedOrder,
 } from "./utils/build-events";
@@ -16,7 +21,8 @@ export type TrackOrderPlacedWorkflowInput = { id: string };
 
 export const trackOrderPlacedWorkflowId = "track-order-placed";
 
-// Sends the GA4 purchase event of a placed order.
+// Sends the GA4 purchase event of a placed order, then records it on the order
+// so that its refunds are sent too.
 export const trackOrderPlacedWorkflow = createWorkflow(
   trackOrderPlacedWorkflowId,
   (input: TrackOrderPlacedWorkflowInput) => {
@@ -27,13 +33,29 @@ export const trackOrderPlacedWorkflow = createWorkflow(
       options: { throwIfKeyNotFound: true },
     });
 
-    const payload = transform({ orders }, ({ orders }) => {
-      const order = orders[0] as unknown as TrackedOrder;
+    const order = transform(
+      { orders },
+      ({ orders }) => orders[0] as unknown as TrackedOrder,
+    );
 
-      return buildMeasurementPayload(order, [buildPurchaseEvent(order)]);
+    const payload = transform({ order }, ({ order }) =>
+      buildMeasurementPayload(
+        order,
+        [buildPurchaseEvent(order)],
+        order.created_at,
+      ),
+    );
+
+    const sent = sendGoogleAnalyticsEventsStep(payload);
+
+    when({ sent }, ({ sent }) => sent).then(() => {
+      updateOrdersStep(
+        transform({ order }, ({ order }) => ({
+          selector: { id: order.id },
+          update: { metadata: metadataWithState(order, { purchase: true }) },
+        })),
+      );
     });
-
-    sendGoogleAnalyticsEventsStep(payload);
 
     return new WorkflowResponse(payload);
   },

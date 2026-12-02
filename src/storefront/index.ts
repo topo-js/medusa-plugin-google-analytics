@@ -164,20 +164,22 @@ export const buildViewItemListEvent = ({
   );
 };
 
-export const buildAddToCartEvent = ({
-  product,
-  variant,
-  quantity = 1,
-  currencyCode,
-}: {
-  product: GoogleAnalyticsProduct;
-  variant: GoogleAnalyticsVariant;
-  quantity?: number;
-  currencyCode: string;
-}) =>
-  itemEvent("add_to_cart", currencyCode, [
-    productToGoogleAnalyticsItem(product, variant, quantity),
+// From the product page's product and variant, or from the cart line the add
+// created or raised (pass the units added): the line maps like the purchase items.
+export const buildAddToCartEvent = (
+  input: { quantity?: number; currencyCode: string } & (
+    | { product: GoogleAnalyticsProduct; variant: GoogleAnalyticsVariant }
+    | { lineItem: GoogleAnalyticsLineItem }
+  ),
+) => {
+  const quantity = input.quantity ?? 1;
+
+  return itemEvent("add_to_cart", input.currencyCode, [
+    "lineItem" in input
+      ? lineItemToGoogleAnalyticsItem(input.lineItem, quantity)
+      : productToGoogleAnalyticsItem(input.product, input.variant, quantity),
   ]);
+};
 
 // Deleting a line sends its whole quantity; lowering it sends the difference.
 export const buildRemoveFromCartEvent = ({
@@ -225,8 +227,37 @@ type GoogleAnalyticsWindow = {
   dataLayer?: unknown[];
 };
 
-// Sends with gtag.js when the page loads it, otherwise pushes the GA4 ecommerce
-// shape to the Google Tag Manager dataLayer. Does nothing on the server.
+// The gtag.js snippet: defines gtag and queues its config, once. Call it before
+// trackEvent when gtag.js loads late (after consent, or next/script and
+// @next/third-parties, which define gtag only after hydration): otherwise the
+// events tracked meanwhile take the Tag Manager path below, which gtag.js
+// ignores. Commands queued here run when gtag.js arrives.
+export const initGtag = (
+  measurementId: string,
+  config?: Record<string, unknown>,
+) => {
+  if (typeof window === "undefined") {
+    return;
+  }
+
+  const w = window as unknown as GoogleAnalyticsWindow;
+
+  if (typeof w.gtag === "function") {
+    return;
+  }
+
+  const dataLayer = (w.dataLayer = w.dataLayer ?? []);
+
+  w.gtag = function gtag() {
+    // gtag.js only reads `arguments` objects from the queue, not arrays.
+    dataLayer.push(arguments);
+  };
+  w.gtag("js", new Date());
+  w.gtag("config", measurementId, ...(config ? [config] : []));
+};
+
+// Sends with gtag.js when the page defines gtag (see initGtag), otherwise pushes
+// the GA4 ecommerce shape to the Google Tag Manager dataLayer. Does nothing on the server.
 export const trackEvent = (event: GoogleAnalyticsEvent) => {
   if (typeof window === "undefined") {
     return;

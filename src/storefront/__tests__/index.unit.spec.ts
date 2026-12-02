@@ -9,6 +9,7 @@ import {
   getGoogleAnalyticsCartMetadata,
   type GoogleAnalyticsCart,
   type GoogleAnalyticsProduct,
+  initGtag,
   trackEvent,
 } from "..";
 
@@ -99,6 +100,21 @@ describe("storefront events", () => {
     expect(event.params.items?.[0].quantity).toBe(3);
   });
 
+  it("builds add_to_cart from the units added to a cart line", () => {
+    const event = buildAddToCartEvent({
+      lineItem,
+      quantity: 1,
+      currencyCode: "eur",
+    });
+
+    expect(event.name).toBe("add_to_cart");
+    expect(event.params.value).toBe(22.5);
+    expect(event.params.items).toEqual(
+      buildRemoveFromCartEvent({ lineItem, quantity: 1, currencyCode: "eur" })
+        .params.items,
+    );
+  });
+
   it("removes part of a line at its discounted price", () => {
     const event = buildRemoveFromCartEvent({
       lineItem,
@@ -164,6 +180,37 @@ describe("trackEvent", () => {
       { ecommerce: null },
       { event: "view_item", ecommerce: event.params },
     ]);
+  });
+});
+
+describe("initGtag", () => {
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
+  });
+
+  it("queues the config ahead of events tracked before gtag.js loads", () => {
+    const w: { dataLayer?: IArguments[]; gtag?: unknown } = {};
+
+    (globalThis as { window?: unknown }).window = w;
+    initGtag("G-TEST");
+    initGtag("G-TEST");
+    trackEvent(buildViewItemEvent({ product, variant, currencyCode: "eur" }));
+
+    expect(w.dataLayer?.map((args) => Array.from(args)[0])).toEqual([
+      "js",
+      "config",
+      "event",
+    ]);
+    expect(Array.from(w.dataLayer![1])).toEqual(["config", "G-TEST"]);
+  });
+
+  it("keeps a gtag the page already defines", () => {
+    const gtag = jest.fn();
+
+    (globalThis as { window?: unknown }).window = { gtag };
+    initGtag("G-TEST");
+
+    expect(gtag).not.toHaveBeenCalled();
   });
 });
 

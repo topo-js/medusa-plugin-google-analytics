@@ -1,5 +1,7 @@
 import {
+  buildCancelRefund,
   buildMeasurementPayload,
+  buildPendingRefund,
   buildPurchaseEvent,
   buildRefundEvent,
   type TrackedOrder,
@@ -104,5 +106,124 @@ describe("buildMeasurementPayload", () => {
     expect(payload.client_id).toBe("medusa.order_1");
     expect(payload.user_id).toBeUndefined();
     expect(payload.events[0].params.session_id).toBeUndefined();
+  });
+});
+
+describe("buildMeasurementPayload timestamps", () => {
+  const now = Date.parse("2026-12-02T12:00:00Z");
+
+  it("dates the events when they happened", () => {
+    const payload = buildMeasurementPayload(
+      order,
+      [buildRefundEvent(order)],
+      "2026-12-02T10:00:00Z",
+      now,
+    );
+
+    expect(payload.timestamp_micros).toBe(
+      Date.parse("2026-12-02T10:00:00Z") * 1000,
+    );
+  });
+
+  it("leaves out dates GA4 would reject", () => {
+    const old = buildMeasurementPayload(
+      order,
+      [],
+      "2026-11-28T12:00:00Z",
+      now,
+    );
+    const future = buildMeasurementPayload(
+      order,
+      [],
+      "2026-12-02T13:00:00Z",
+      now,
+    );
+
+    expect(old.timestamp_micros).toBeUndefined();
+    expect(future.timestamp_micros).toBeUndefined();
+  });
+});
+
+describe("refunds", () => {
+  const refunded = (
+    state: Record<string, unknown>,
+    refunds: { id: string; amount: number; created_at?: string }[],
+  ): TrackedOrder => ({
+    ...order,
+    canceled_at: "2026-12-02T11:00:00Z",
+    metadata: { ga_client_id: "123.456", google_analytics: state },
+    payment_collections: [{ payments: [{ refunds }] }],
+  });
+
+  it("sends the refunds not sent yet and records them", () => {
+    const refund = buildPendingRefund(
+      refunded({ purchase: true, refund_ids: ["ref_1"] }, [
+        { id: "ref_1", amount: 10, created_at: "2026-12-01T10:00:00Z" },
+        { id: "ref_2", amount: 4.95, created_at: "2026-12-02T10:00:00Z" },
+        { id: "ref_3", amount: 5, created_at: "2026-12-02T09:00:00Z" },
+      ]),
+    );
+
+    expect(refund.events).toEqual([buildRefundEvent(order, 9.95)]);
+    expect(refund.metadata).toEqual({
+      ga_client_id: "123.456",
+      google_analytics: {
+        purchase: true,
+        refund_ids: ["ref_1", "ref_2", "ref_3"],
+      },
+    });
+    expect(refund.occurredAt).toEqual(new Date("2026-12-02T10:00:00Z"));
+  });
+
+  it("sends nothing when every refund was sent", () => {
+    expect(
+      buildPendingRefund(
+        refunded({ purchase: true, refund_ids: ["ref_1"] }, [
+          { id: "ref_1", amount: 10 },
+        ]),
+      ).events,
+    ).toEqual([]);
+  });
+
+  it("skips orders whose purchase GA4 never got", () => {
+    const refunds = [{ id: "ref_1", amount: 10 }];
+
+    expect(buildPendingRefund(refunded({}, refunds)).events).toEqual([]);
+    expect(buildCancelRefund(refunded({}, refunds)).events).toEqual([]);
+  });
+
+  it("cancels what is left after the refunds already sent", () => {
+    const refund = buildCancelRefund(
+      refunded({ purchase: true, refund_ids: ["ref_1"] }, [
+        { id: "ref_1", amount: 10 },
+        // The cancellation's own refund: no payment.refunded, not sent.
+        { id: "ref_2", amount: 44.9 },
+      ]),
+    );
+
+    expect(refund.events).toEqual([buildRefundEvent(order, 44.9)]);
+    expect(refund.metadata.google_analytics).toEqual({
+      purchase: true,
+      refund_ids: ["ref_1"],
+      canceled: true,
+    });
+    expect(refund.occurredAt).toEqual(new Date("2026-12-02T11:00:00Z"));
+  });
+
+  it("cancels once", () => {
+    expect(
+      buildCancelRefund(refunded({ purchase: true, canceled: true }, []))
+        .events,
+    ).toEqual([]);
+  });
+
+  it("sends no partial refund after the cancellation", () => {
+    expect(
+      buildPendingRefund(
+        refunded({ purchase: true, canceled: true }, [
+          { id: "ref_9", amount: 54.9 },
+        ]),
+      ).events,
+    ).toEqual([]);
   });
 });

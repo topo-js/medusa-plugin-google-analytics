@@ -16,7 +16,7 @@
 | Path                              | What                                                                                       |
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
 | `src/modules/google-analytics`    | `googleAnalytics` module: service that posts to the Measurement Protocol, plugin options   |
-| `src/subscribers`                 | `order.placed` and `order.canceled` subscribers                                            |
+| `src/subscribers`                 | `order.placed`, `payment.refunded` and `order.canceled` subscribers                                            |
 | `src/workflows`                   | `trackOrderPlacedWorkflow`, `trackOrderCanceledWorkflow`, `sendGoogleAnalyticsEventsStep`; event builders in `utils/` |
 | `src/utils/google-analytics-items.ts` | line item to GA4 item mapping shared by the backend and the storefront helper          |
 | `src/storefront`                  | storefront entry (`./storefront` export): event builders, `trackEvent`, cookie reader      |

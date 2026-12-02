@@ -66,6 +66,14 @@
     "@medusajs/framework": "^2.23.0",
     "@medusajs/medusa": "^2.23.0"
   },
+  "peerDependenciesMeta": {
+    "@medusajs/framework": {
+      "optional": true
+    },
+    "@medusajs/medusa": {
+      "optional": true
+    }
+  },
   "engines": {
     "node": ">=20"
   },

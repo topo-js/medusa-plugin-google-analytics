@@ -12,4 +12,7 @@ export default async function orderPlacedHandler({
 
 export const config: SubscriberConfig = {
   event: "order.placed",
+  // Explicit id: Medusa otherwise infers it from the function name, which
+  // collides with any project subscriber also named orderPlacedHandler.
+  context: { subscriberId: "google-analytics-order-placed" },
 };
